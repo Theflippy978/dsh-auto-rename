@@ -7,7 +7,7 @@
 **DeepSeek Harness 的对话自动命名。**
 标题由对话内容生成，随对话进展更新；重命名弹窗流式提供 AI 建议。
 
-[![版本](https://img.shields.io/badge/版本-0.3.0-4176e6)](package.json)
+[![版本](https://img.shields.io/badge/版本-0.3.1-4176e6)](package.json)
 [![许可](https://img.shields.io/badge/许可-MIT-4176e6)](LICENSE)
 [![dsh](https://img.shields.io/badge/DSH-0.2.2--rc.5-6b7280)](#已知边界)
 [![node](https://img.shields.io/badge/node-%E2%89%A522.19-6b7280)](package.json)
@@ -24,7 +24,8 @@
 
 **生成并更新标题。** 会话发出第一条人类消息时生成 AI 标题；此后每来一条新消息，重读最近
 几条并更新，使标题与当前话题保持一致。关闭「随对话自动刷新标题」后仅按首条消息命名一次。
-手动重命名优先，两种模式下均不再自动改写。
+手动重命名优先，两种模式下均不再自动改写；此时顶部「AI 命名」按钮后与弹窗齿轮左边会出现锁图标，
+点它即解除固定并恢复 AI 命名。
 
 **重命名时提供建议。** 对话页顶部设有「AI 命名」按钮，弹出的对话框在外观与交互上与 DSH
 原生重命名窗口一致，另有三项增补：
@@ -91,6 +92,7 @@ dsh plugin --profile desktop add <本仓库路径>
 | 字段 | 默认 | 说明 |
 |---|---|---|
 | 随对话自动刷新标题 | 开 | 开=每条新消息重读最近几条并刷新；关=只用首条消息命名一次。两种都保留建议功能 |
+| 允许手动解除锁定 | 开 | 关闭后，手动命名产生的锁图标变灰且不可点击；已锁定的会话保持锁定 |
 | 命名模型 | 跟随主模型 | 只列出宿主已认证、当前能列出的模型 |
 | 推理档位 | 自动 | 可选档位由**这个模型自己声明**；自动 = 能关就关，否则最低档 |
 | 建议条数 | 3 | 每次打开弹窗拉取几条候选（1–5） |
@@ -138,7 +140,7 @@ locale/          插件管理器要用的展示元数据（标题、描述）。
 test/            自检：逻辑、host apply、client 渲染、字典审计、patch。
 ```
 
-两半边通过三条 HTTP 路由通信，都只接受回环来源
+两半边通过四条 HTTP 路由通信，都只接受回环来源
 （`127.0.0.1`、`::1`、`::ffff:127.0.0.1`），且拒绝 `sec-fetch-site: cross-site`：
 
 | 路由 | 用途 |
@@ -146,6 +148,7 @@ test/            自检：逻辑、host apply、client 渲染、字典审计、p
 | `POST /dsh-auto-rename/suggest` | 以 NDJSON 流式返回 N 条候选标题 |
 | `POST /dsh-auto-rename/config` | 回显当前生效配置 + 该模型的推理能力（含「这次有没有真把推理关掉」），排查用；带上一对 `provider`/`model` 时改为**只探测**那个模型，不写任何东西 |
 | `POST /dsh-auto-rename/settings` | 经宿主 `settings` 服务写配置，按白名单过滤 |
+| `POST /dsh-auto-rename/refresh-title` | 经 `sessionTitle.refresh` 解除手动标题的固定，返回新标题与其来源 |
 
 写路由在宿主 `settings` 服务缺席时返回 **503**，而不是谎报保存成功。
 

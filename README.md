@@ -8,7 +8,7 @@
 Titles are generated from the conversation and updated as it develops; the rename dialog
 streams AI suggestions.
 
-[![version](https://img.shields.io/badge/version-0.3.0-4176e6)](package.json)
+[![version](https://img.shields.io/badge/version-0.3.1-4176e6)](package.json)
 [![license](https://img.shields.io/badge/license-MIT-4176e6)](LICENSE)
 [![dsh](https://img.shields.io/badge/DSH-0.2.2--rc.5-6b7280)](#known-limits)
 [![node](https://img.shields.io/badge/node-%E2%89%A522.19-6b7280)](package.json)
@@ -26,7 +26,9 @@ English · [中文](README.zh.md)
 **Generates and updates titles.** The first human message produces an AI title; after that,
 each new message re-reads the recent ones and updates it, so the title tracks the current
 topic. Turning "Refresh title as the conversation grows" off limits generation to the first
-message. A manual rename takes precedence in either mode and is not overwritten.
+message. A manual rename takes precedence in either mode and is not overwritten; a lock icon
+then appears after the **AI Name** button and left of the dialog's gear, and clicking it unpins
+the title and restores AI naming.
 
 **Suggests titles during renaming.** The **AI Name** button is located at the top of the
 conversation page. Its dialog matches DSH's native rename window in appearance and behavior,
@@ -100,6 +102,7 @@ panel expands inside the same dialog. Edits are staged in a draft and written on
 | Field | Default | Notes |
 |---|---|---|
 | Refresh title as the conversation grows | on | On: every new message re-reads the recent ones and refreshes. Off: the first message is named once. Suggestions keep working either way |
+| Allow manual unlock | on | When off, the lock icon from a manual rename is greyed out and cannot be clicked; already-locked sessions stay locked |
 | Naming model | Follow main model | Lists only models the host has authenticated and can currently list |
 | Reasoning level | auto | The levels offered are the ones **this model declares**; auto = switch it off if possible, otherwise the lowest |
 | Suggestions | 3 | Candidates fetched per dialog open (1–5) |
@@ -158,7 +161,7 @@ locale/          Display metadata for the plugin manager (title, description).
 test/            Self-checks: logic, host apply, client render, locale audit, patch.
 ```
 
-The two halves communicate over three HTTP routes, each accepting loopback origins only
+The two halves communicate over four HTTP routes, each accepting loopback origins only
 (`127.0.0.1`, `::1`, `::ffff:127.0.0.1`) and rejecting `sec-fetch-site: cross-site`:
 
 | Route | Purpose |
@@ -166,6 +169,7 @@ The two halves communicate over three HTTP routes, each accepting loopback origi
 | `POST /dsh-auto-rename/suggest` | Stream N candidate titles as NDJSON |
 | `POST /dsh-auto-rename/config` | Echo the currently effective config plus that model's reasoning capability (including whether reasoning was actually switched off), for debugging; with a `provider`/`model` pair it **only probes** that model and writes nothing |
 | `POST /dsh-auto-rename/settings` | Write config through the host `settings` service, whitelist-filtered |
+| `POST /dsh-auto-rename/refresh-title` | Unpin a manually renamed session through `sessionTitle.refresh` and return the new title and its source |
 
 The write route answers **503** when the host `settings` service is absent, rather than
 reporting success it did not achieve.
