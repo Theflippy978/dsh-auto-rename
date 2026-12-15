@@ -17,6 +17,13 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 
+// client 用全局定时器轮询等待服务；替身让轮询立刻跑一次就停，不真的挂定时器。
+globalThis.setInterval = (fn) => {
+  fn();
+  return 0;
+};
+globalThis.clearInterval = () => {};
+
 const SOURCE = fs.readFileSync(path.join(import.meta.dirname, "..", "lib", "client.js"), "utf8");
 
 function loadClient() {
@@ -456,11 +463,9 @@ function renderEntry(entry, extraProps = {}) {
  *
  * 替身的 inject getter 直接抛错，用于验证代码不读取该接口。
  */
-function makeCtx(slots, sessions, configForms, session) {
-  const services = new Map([
-    ["configForms", configForms],
-    ["remote.session", session]
-  ]);
+function makeCtx(slots, sessions, configForms, session, options = {}) {
+  const services = new Map([["configForms", configForms]]);
+  if (session !== undefined) services.set(options.modelsService === true ? "remote.models" : "remote.session", session);
   const get = (name) => services.get(name);
   const base = {
     slots,
@@ -470,13 +475,6 @@ function makeCtx(slots, sessions, configForms, session) {
     effect: (fn) => fn(),
     logger: { warn: () => {} }
   };
-  // 真实的 ctx 有 setInterval/clearInterval（CTX_VERBS 里就有），轮询等服务的
-  // 代码会用到；替身给最小实现：立刻跑一次就停，不真的挂定时器。
-  base.setInterval = (fn) => {
-    fn();
-    return 0;
-  };
-  base.clearInterval = () => {};
   Object.defineProperty(base, "inject", {
     get() {
       throw new Error('dynamic ctx does not expose "inject"');
@@ -488,25 +486,29 @@ function makeCtx(slots, sessions, configForms, session) {
 /** 宿主已认证模型目录的替身（形状抄 `remote.session` 服务的 modelCatalog 返回值）。 */
 function makeRemote(behaviour = {}) {
   const calls = [];
+  const byMethod = { catalog: 0, modelCatalog: 0 };
+  const respond = async () => {
+    calls.push(1);
+    if (behaviour.throwing) throw new Error("connection lost");
+    if (behaviour.notOk) return { ok: false, error: { code: "session/unavailable", message: "no host" } };
+    return {
+      ok: true,
+      value: {
+        default: { provider: "acme", model: "nested/main" },
+        routableProviders: ["acme", "openai"],
+        groups: [
+          { id: "acme", name: "Acme", models: [{ id: "nested/main", name: "nested" }] },
+          { id: "openai", name: "OpenAI", models: [{ id: "gpt-4o-mini", name: "GPT-4o mini" }] }
+        ],
+        failures: behaviour.partial ? [{ id: "broken", name: "Broken", message: "no key" }] : []
+      }
+    };
+  };
   return {
     calls,
-    modelCatalog: async () => {
-      calls.push(1);
-      if (behaviour.throwing) throw new Error("connection lost");
-      if (behaviour.notOk) return { ok: false, error: { code: "session/unavailable", message: "no host" } };
-      return {
-        ok: true,
-        value: {
-          default: { provider: "acme", model: "nested/main" },
-          routableProviders: ["acme", "openai"],
-          groups: [
-            { id: "acme", name: "Acme", models: [{ id: "nested/main", name: "nested" }] },
-            { id: "openai", name: "OpenAI", models: [{ id: "gpt-4o-mini", name: "GPT-4o mini" }] }
-          ],
-          failures: behaviour.partial ? [{ id: "broken", name: "Broken", message: "no key" }] : []
-        }
-      };
-    }
+    byMethod,
+    catalog: async () => { byMethod.catalog += 1; return respond(); },
+    modelCatalog: async () => { byMethod.modelCatalog += 1; return respond(); }
   };
 }
 
@@ -821,6 +823,86 @@ assert.deepEqual(exports.inject, ["slots", "locale", "sessions"], "client inject
   // 列表里那一行只渲染 summary，必须给出一句纯文本而不是空节点。
   const summary = renderEntry(card, { view: "summary" });
   assert.equal(typeof summary.tree, "string", "the summary row is plain text");
+}
+
+// ---- 3d. 卡片里的两个字段：输入上限与推理档位下拉 ----
+// 推理档位只列「自动 + 模型声明的档位」；读不到能力报告时这一行不渲染。
+{
+  const openBody = (card) => {
+    const first = renderEntry(card, { view: "settings" }).tree.children;
+    if (first[1] !== null) return first[1];
+    first[0].props.onClick();
+    return renderEntry(card, { view: "settings" }).tree.children[1];
+  };
+  const rowsOf = (slots) => {
+    const card = slots.of(CARD)[0];
+    assert.ok(card, "precondition: the card is registered");
+    const body = openBody(card);
+    const form = body.children.find((child) => child.type === "SettingsForm");
+    return form.props.children;
+  };
+
+  const withoutReport = captureFetch([], { configValue: {} });
+  try {
+    const slots = makeSlots();
+    await exports.apply(makeCtx(slots, makeSessions(), makeConfigForms()));
+    await flush();
+    const rows = rowsOf(slots);
+    assert.ok(rows.some((row) => row?.props?.key === "maxInputBytes"), "the card edits the input byte limit");
+    const hidden = rows.find((row) => row?.props?.key === "reasoningEffort");
+    assert.ok(hidden, "precondition: the effort row is wired into the form");
+    assert.equal(renderNode(hidden), null, "without a capability report the effort row renders nothing");
+  } finally {
+    withoutReport.restore();
+  }
+
+  const withReport = captureFetch([], {
+    configValue: { reasoning: { known: true, efforts: ["off", "medium", "high"] } }
+  });
+  try {
+    const slots = makeSlots();
+    await exports.apply(makeCtx(slots, makeSessions(), makeConfigForms()));
+    await flush();
+    const row = rowsOf(slots).find((entry) => entry?.props?.key === "reasoningEffort");
+    assert.ok(row, "a capability report brings the effort row in");
+    const tree = renderNode(row);
+    const select = [tree, ...tree.children.flat(Infinity)].find((node) => node?.type === "select");
+    assert.ok(select, "the effort row contains a select");
+    assert.deepEqual(optionValues(select), ["auto", "off", "medium", "high"], "the dropdown offers auto plus the model's own efforts");
+    const withField = (field) =>
+      renderNode({ type: row.type, props: { ...row.props, field } });
+    const stale = withField({ text: "xhigh", overridden: false, invalid: false });
+    const staleSelect = [stale, ...stale.children.flat(Infinity)].find((node) => node?.type === "select");
+    assert.equal(staleSelect.props.value, "auto", "an effort the model does not offer falls back to auto");
+    const picked = withField({ text: "medium", overridden: false, invalid: false });
+    const pickedSelect = [picked, ...picked.children.flat(Infinity)].find((node) => node?.type === "select");
+    assert.equal(pickedSelect.props.value, "medium", "an offered effort stays selected");
+    const empty = renderNode({ type: row.type, props: { ...row.props, info: { known: true, efforts: [] } } });
+    assert.equal(empty, null, "a model without efforts renders no effort row");
+    const unknown = renderNode({ type: row.type, props: { ...row.props, info: { known: false, efforts: ["off"] } } });
+    assert.equal(unknown, null, "an unknown capability report renders no effort row");
+  } finally {
+    withReport.restore();
+  }
+}
+
+// ---- 3e. 目录服务在 remote.models 上时走 catalog() ----
+{
+  const slots = makeSlots();
+  const remote = makeRemote();
+  await exports.apply(makeCtx(slots, makeSessions(), makeConfigForms(), remote, { modelsService: true }));
+  await flush();
+  assert.equal(remote.byMethod.catalog, 1, "the catalog comes from remote.models.catalog()");
+  assert.equal(remote.byMethod.modelCatalog, 0, "the other method is not used when the new service is present");
+  // 卡片与弹窗共用同一个目录 store：目录就绪后卡片渲染下拉，而不是两个手填框。
+  const card = slots.of(CARD)[0];
+  const first = renderEntry(card, { view: "settings" }).tree.children;
+  if (first[1] === null) first[0].props.onClick();
+  const body = renderEntry(card, { view: "settings" }).tree.children[1];
+  const form = body.children.find((child) => child.type === "SettingsForm");
+  const rows = form.props.children;
+  assert.ok(rows.some((row) => row?.type?.name === "ModelSelectRow"), "the card shows the catalog dropdown once the directory is ready");
+  assert.equal(rows.some((row) => row?.props?.key === "provider"), false, "no manual provider field while the catalog is reachable");
 }
 
 // ---- 3c. 弹窗内自绘的设置面板：直接渲染，不依赖宿主槽位 ----
