@@ -41,7 +41,7 @@ with three additions:
 | Native behavior | Enter confirms, Esc closes, and Enter during IME composition never submits by mistake |
 
 **Configurable naming model.** Naming uses the conversation's main model by default, or a fixed
-cheaper one. The dropdown is built from the host's `remote.session.modelCatalog()`, which
+cheaper one. The dropdown is built from the host's model catalog (`remote.models.catalog()`, falling back to `remote.session.modelCatalog()`), which
 enumerates providers one by one and drops those that return nothing — so every entry is a model
 the host has authenticated and can call.
 
