@@ -3,9 +3,10 @@
  *
  * 提取 patch 应用的等价逻辑离线验证，避免引入完整启动链依赖。
  *
- * 断言两件事：
- *  1. 内置的 session-title-llm 行确实被 disabled: true 关掉
+ * 断言：
+ *  1. 内置的 session-title-llm 行保持启用（自动命名由官方提供方负责）
  *  2. 本插件行被插入，且 inject 声明完整
+ *  3. 没有误伤其他行
  */
 
 import assert from "node:assert/strict";
@@ -66,7 +67,6 @@ function applyEntryPatches(data, patches, warn = () => {}) {
 }
 
 // ---- 读 patch 用 yaml 解析 ----
-// 直接用宿主依赖的 yaml 包解析，不自造解析器。
 import { createRequire } from "node:module";
 const require = createRequire(import.meta.url);
 const YAML = require("yaml");
@@ -74,15 +74,14 @@ const YAML = require("yaml");
 const patchText = readFileSync(join(repo, "cordis.patch.yml"), "utf8");
 const patches = YAML.parse(patchText);
 
-// 解析器自检：形状不对就立刻停，避免「解析出空数组所以测试通过」的假绿
 assert.ok(Array.isArray(patches), "cordis.patch.yml must be a top-level array");
-assert.ok(patches.length >= 2, `expected >= 2 patch entries, parsed ${patches.length}`);
+assert.ok(patches.length >= 1, `expected >= 1 patch entry, parsed ${patches.length}`);
 assert.ok(Array.isArray(patches[0].insert), "first patch must be an insert");
 
 // ---- 宿主原始行，仅保留本测试关心的两条 ----
 const baseRows = [
   { id: "session-title", name: "@deepseek-ai/dsh-session-title", config: { fallbackMaxWords: 5, fallbackMaxBytes: 40, maxTitleBytes: 80 } },
-  { id: "session-title-llm", name: "@deepseek-ai/dsh-session-title-first-prompt-llm", config: { targetWords: 5, targetCjkCharacters: 10, maxInputBytes: 4096, maxOutputTokens: 64, timeoutMs: 60000 } },
+  { id: "session-title-llm", name: "@deepseek-ai/dsh-session-title-first-prompt-llm", config: { targetWords: 5, targetCjkCharacters: 10, maxInputBytes: 4096, maxOutputTokens: 4096, timeoutMs: 60000 } },
   { id: "user-questions", name: "@deepseek-ai/dsh-user-questions" }
 ];
 
@@ -92,10 +91,11 @@ assert.deepEqual(warnings, [], `patch must apply cleanly, got: ${warnings.join("
 
 const byId = new Map(composed.filter((row) => row.id).map((row) => [row.id, row]));
 
-// 1. 内置 provider 被关掉（这是本插件能注册成功的前提）
+// 1. 内置 provider 保持启用：自动命名由官方提供方负责
 const llmRow = byId.get("session-title-llm");
 assert.ok(llmRow, "session-title-llm row must still exist");
-assert.equal(llmRow.disabled, true, "session-title-llm must be disabled, else our register() throws");
+assert.equal(llmRow.disabled, undefined, "session-title-llm must stay enabled, the built-in provider owns automatic naming");
+assert.equal(llmRow.config.maxOutputTokens, 4096, "the built-in row config is untouched");
 
 // 2. 本插件行被插入
 const own = byId.get("dsh-auto-rename");
@@ -117,4 +117,4 @@ const pkg = JSON.parse(readFileSync(join(repo, "package.json"), "utf8"));
 assert.equal(pkg.dsh.bundle.patch, "./cordis.patch.yml");
 assert.ok(pkg.dsh.client.inject.includes("@deepseek-ai/dsh-client-ui-conversation"));
 
-console.log("patch ok: session-title-llm disabled, dsh-auto-rename inserted, no collateral damage");
+console.log("patch ok: session-title-llm stays enabled, dsh-auto-rename inserted, no collateral damage");

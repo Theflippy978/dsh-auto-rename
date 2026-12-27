@@ -1,27 +1,12 @@
 # dsh-auto-rename bundle patch
 #
-# 作为 bundle 被合入 profile 时，本文件做两件事：
+# 作为 bundle 被合入 profile 时，本文件只做一件事：插入插件自己的行。
+# 宿主半边是 lib/index.js（普通 Cordis 插件），浏览器半边由 package.json 的
+# dsh.client 声明加载。
 #
-#  1. 插入插件自己的行。宿主半边是 lib/index.js（普通 Cordis 插件），
-#     浏览器半边由 package.json 的 dsh.client 声明加载。
-#
-#  2. 关掉内置的 session-title-llm 行。
-#     原因：SessionTitleService.register() 全局只接受一个 provider，内置行
-#     先注册就会让本插件的注册抛错（表现为自动命名静默失效）。本插件接管
-#     all-prompts 自动命名，用的是同一套 @deepseek-ai/dsh-session-title-llm
-#     共享实现，只是换了 provider id（写进 session/title 的 source.provider，
-#     标题来源因此可追溯为 dsh-auto-rename）。
-#
-# 另一处 optional 行由更晚应用的 patch 插入，本文件无法禁用，需在 profile 层的 patch 中处理。
-#
-# 若你的 profile 已经在自己那层 cordis.patch.yml 里关过 session-title-llm，
-# 这里重复一次无害（同一行、同一效果）。
+# 自动命名由宿主内置的标题提供方负责，本插件不注册 provider，也不禁用内置行。
 - insert:
     - id: dsh-auto-rename
       name: 'dsh-auto-rename'
-      # 声明对这几个宿主服务的依赖，确保 HTTP 桥与 provider 注册时服务已就绪
+      # 声明对这几个宿主服务的依赖，确保 HTTP 桥与建议请求时服务已就绪
       inject: ['sessionTitle', 'llm', 'sessions', 'webServer']
-
-# 关掉内置的 first-prompt LLM provider，把唯一的 provider 名额让给本插件
-- id: session-title-llm
-  disabled: true

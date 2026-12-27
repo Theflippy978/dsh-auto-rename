@@ -1,6 +1,6 @@
 {
   "name": "dsh-auto-rename",
-  "version": "0.3.2",
+  "version": "0.4.0",
   "description": "DSH 自动对话重命名：随对话自动刷新标题，并在重命名窗口提供 AI 建议",
   "type": "module",
   "packageManager": "pnpm@11.7.0",
@@ -35,7 +35,7 @@
   ],
   "engines": {
     "node": "^22.19.0 || >=24.0.0",
-    "dsh": ">=0.2.1-rc.2 <0.4.0-0"
+    "dsh": ">=0.4.0-rc.1 <0.5.0-0"
   },
   "scripts": {
    "check": "node --check lib/index.js && node --check lib/config.js && node -e \"const s=require('node:fs').readFileSync('lib/client.js','utf8'); new Function('window',s); console.log('parse ok: index.js + config.js + client.js')\" && node test/check.mjs && node test/apply-smoke.mjs && node test/client-smoke.mjs && node test/locale-audit.mjs && node test/patch-check.mjs"
@@ -62,17 +62,17 @@
     "manifestVersion": 1
   },
   "peerDependencies": {
-    "@deepseek-ai/dsh-client-locale": "^0.2.1-rc.2",
-    "@deepseek-ai/dsh-client-ui-conversation": "^0.2.1-rc.2",
-    "@deepseek-ai/dsh-client-ui-plugin-manager": "^0.2.1-rc.2",
-    "@deepseek-ai/dsh-client-ui-primitives": "^0.2.1-rc.2",
-    "@deepseek-ai/dsh-client-ui-settings": "^0.2.1-rc.2",
-    "@deepseek-ai/dsh-client-ui-slots": "^0.2.1-rc.2",
-    "@deepseek-ai/dsh-llm": "^0.2.1-rc.2",
-    "@deepseek-ai/dsh-session-title": "^0.2.1-rc.2",
-    "@deepseek-ai/dsh-session-title-llm": "^0.2.1-rc.2",
-    "@deepseek-ai/dsh-settings": "^0.2.1-rc.2",
-    "@deepseek-ai/dsh-host-webserver": "^0.2.1-rc.2",
+    "@deepseek-ai/dsh-client-locale": "^0.4.0-rc.1",
+    "@deepseek-ai/dsh-client-ui-conversation": "^0.4.0-rc.1",
+    "@deepseek-ai/dsh-client-ui-plugin-manager": "^0.4.0-rc.1",
+    "@deepseek-ai/dsh-client-ui-primitives": "^0.4.0-rc.1",
+    "@deepseek-ai/dsh-client-ui-settings": "^0.4.0-rc.1",
+    "@deepseek-ai/dsh-client-ui-slots": "^0.4.0-rc.1",
+    "@deepseek-ai/dsh-llm": "^0.4.0-rc.1",
+    "@deepseek-ai/dsh-session-title": "^0.4.0-rc.1",
+    "@deepseek-ai/dsh-session-title-llm": "^0.4.0-rc.1",
+    "@deepseek-ai/dsh-settings": "^0.4.0-rc.1",
+    "@deepseek-ai/dsh-host-webserver": "^0.4.0-rc.1",
     "@deepseek-ai/schemastery": "^3.18.4",
     "react": "^18.2.0"
   },

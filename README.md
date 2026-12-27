@@ -4,13 +4,13 @@
 
 # dsh-auto-rename
 
-**Automatic conversation naming for DeepSeek Harness.**
-Titles are generated from the conversation and updated as it develops; the rename dialog
-streams AI suggestions.
+**Streaming AI title suggestions and manual-rename unlock for DeepSeek Harness.**
+Automatic naming is handled by DSH's built-in title providers; this plugin adds the
+interactive pieces they do not have.
 
-[![version](https://img.shields.io/badge/version-0.3.2-4176e6)](package.json)
+[![version](https://img.shields.io/badge/version-0.4.0-4176e6)](package.json)
 [![license](https://img.shields.io/badge/license-MIT-4176e6)](LICENSE)
-[![dsh](https://img.shields.io/badge/DSH-0.3.0--rc.2-6b7280)](#known-limits)
+[![dsh](https://img.shields.io/badge/DSH-0.4.0--rc.1-6b7280)](#known-limits)
 [![node](https://img.shields.io/badge/node-%E2%89%A522.19-6b7280)](package.json)
 [![Listed on dsh-plugin.org](https://dsh-plugin.org/badges/listed.svg)](https://dsh-plugin.org/plugins/theflippy978/dsh-auto-rename)
 [![Awesome DSH Plugin](https://awesome-dsh-plugin.com/badge.svg)](https://awesome-dsh-plugin.com)
@@ -23,156 +23,108 @@ English · [中文](README.zh.md)
 
 ## Features
 
-**Generates and updates titles.** The first human message produces an AI title; after that,
-each new message re-reads the recent ones and updates it, so the title tracks the current
-topic. Turning "Refresh title as the conversation grows" off limits generation to the first
-message. A manual rename takes precedence in either mode and is not overwritten; a lock icon
-then appears after the **AI Name** button and left of the dialog's gear, and clicking it unpins
-the title and restores AI naming.
-
-**Suggests titles during renaming.** The **AI Name** button is located at the top of the
-conversation page. Its dialog matches DSH's native rename window in appearance and behavior,
-with three additions:
+**Streaming AI suggestions.** The **AI Name** button sits at the top of the conversation
+page. Its dialog matches DSH's native rename window in appearance, with three additions:
 
 | | |
 |---|---|
 | Streaming candidates | Suggestions arrive one at a time (NDJSON), each revealed by a 500 ms left-to-right sweep |
-| One-click apply | Selecting a chip fills the input; **Regenerate** fetches a fresh set |
+| One-click apply | Selecting a candidate fills the input; **Regenerate** fetches a fresh set |
 | Native behavior | Enter confirms, Esc closes, and Enter during IME composition never submits by mistake |
 
-**Configurable naming model.** Naming uses the conversation's main model by default, or a fixed
-cheaper one. The dropdown is built from the host's model catalog (`remote.models.catalog()`, falling back to `remote.session.modelCatalog()`), which
-enumerates providers one by one and drops those that return nothing — so every entry is a model
-the host has authenticated and can call.
+Candidates are generated from the three most recent human messages through the shared
+title execution module, using the same auxiliary model slot as the built-in title
+providers. Output is not truncated; long lines simply ellipsize in the dialog.
 
-**Reasoning settings.** A title needs three or four words, but a reasoning model spends
-the budget thinking first — the same `max_tokens` the answer draws from. Four rules apply
-automatically:
+**Unpin a manual rename.** DSH pins a session once you rename it by hand. A lock icon
+then appears after the **AI Name** button and left of the dialog's gear; clicking it
+calls `sessionTitle.refresh()` and restores automatic naming with the active built-in
+provider. **Allow manual unlock** turns the icon off when you prefer manual titles to
+stay pinned.
 
-| | |
-|---|---|
-| Switch reasoning off when declared | The model's own switch-off level is sent when it declares one (named `off` on some gateways, `none` on others; only declared levels are ever trusted) |
-| Otherwise use the lowest declared level | The lowest effort the model itself declares is used. Some gateways silently ignore an undeclared level instead of erroring, so a manually entered level can appear configured while having no effect |
-| Raise the cap for reasoning models | Reasoning that consumes the whole budget returns an empty title; measured on one reasoning model, reasoning ran 325–3172 tokens, so reasoning models get 4096 (the schema ceiling). The cap only bounds generation and returns at `stop`, so it does not slow anything down — the timeout is the real guard |
-| One retry when reasoning consumes the budget | Retried only on a `max-tokens` cut, at most twice, each attempt getting its own full timeout; other failures repeat identically so they are not retried |
-
-The in-dialog settings panel reports which of the four applies: reasoning switched off / fell back
-to the lowest level / not a reasoning model so no effort is sent / this model's capability could
-not be read. Switching model updates that line and the level list immediately.
-
-**Audit trail.** The provider id `dsh-auto-rename` is written into `source.provider`
-of every `session/title` event, so titles produced by this plugin remain identifiable.
+**Built-in policy hint.** The dialog shows which built-in strategy is active, using the
+official names: **Session titles** (first message only) or **Conversation-following
+titles** (refreshes as the conversation grows). It reads the currently active provider
+rather than old title events, so it updates immediately after you switch strategies.
 
 <details>
 <summary><b>Why the dialog is self-rendered instead of extending the native one</b></summary>
 
-The native rename window is an internal host component with no extension point: `RenameForm`
-declares no injectable slot, the `requestSessionRename` it needs is passed only as a prop into
-sidebar menu items, and nothing in the bundle `ctx.provide`s it. The plugin can therefore
-neither insert a suggestion row into it nor open it programmatically. It renders a separate
-dialog and copies the native window's CSS rules one by one, so the two are visually indistinguishable.
+The native rename window is an internal host component with no extension point: it
+declares no injectable slot for a suggestion row and cannot be opened programmatically.
+This plugin renders a separate dialog and copies the native window's CSS rules so the
+two are visually consistent.
 
 </details>
 
 ## Install
 
 ```sh
-dsh plugin add dsh-auto-rename
+dsh plugin add dsh-auto-rename@0.4.0
 ```
 
-From a checkout instead:
+On 0.x releases, pass the exact version: a caret range resolves back to 0.1.0, which
+calls a host API that no longer exists.
 
-```powershell
-dsh plugin --profile desktop add <path-to-this-repo>
-```
+The package declares `dsh.bundle.patch`, which inserts `dsh-auto-rename` into the
+profile's bundle stack. It does **not** disable any built-in title row: automatic naming
+belongs to DSH's built-in providers.
 
-The package declares `dsh.bundle.patch`, so installing it also inserts `dsh-auto-rename` into
-the profile's bundle stack **and disables the built-in `session-title-llm` row from dsh-base**.
-That second part is required: `SessionTitleService.register()` accepts exactly one provider
-globally, so if the built-in row registers first, this plugin's registration throws.
+- **Session titles** (first message only) is enabled by default.
+- To refresh titles as the conversation grows, enable the official **Conversation-following
+  titles** bundle on the Plugins page. If you previously disabled it in your profile
+  patch, remove that override.
+- Choose the title model and reasoning effort under **Plugins → Session titles**.
 
-Restart DSH afterwards. Client-side changes hot-reload; host-side changes need the restart.
+Restart DSH after installing. Client changes hot-reload; host changes may need a restart.
 
 ## Settings
 
-Open the **AI Name** dialog and click the gear in its title row, left of the close button. The
-panel expands inside the same dialog. Edits are staged in a draft and written only when
-**Save** is pressed; an empty field means "use the default".
+Open the **AI Name** dialog and click the gear in its title row, left of the close button,
+or expand the collapsible card on the plugin's detail page. Edits are staged in a draft
+and written only when **Save** is pressed; an empty field means "use the default".
 
 | Field | Default | Notes |
 |---|---|---|
-| Refresh title as the conversation grows | on | On: every new message re-reads the recent ones and refreshes. Off: the first message is named once. Suggestions keep working either way |
 | Allow manual unlock | on | When off, the lock icon from a manual rename is greyed out and cannot be clicked; already-locked sessions stay locked |
-| Naming model | Follow main model | Lists only models the host has authenticated and can currently list |
-| Reasoning level | auto | The levels offered are the ones **this model declares**; auto = switch it off if possible, otherwise the lowest |
-| Suggestions | 3 | Candidates fetched per dialog open (1–5) |
-| Output limit (tokens) | 256 | Per-generation cap (8–4096); raised to 4096 automatically when the model thinks |
-| Timeout (ms) | 60000 | Longest wait for one generated title (1000–600000). A retry gets its own full budget, so the worst case is twice this |
-| Title width (CJK characters) | 12 | **The only length knob** (1–400); longer output is truncated |
+| Suggestion count | 3 | Candidates fetched per dialog open (1–5) |
+| Input limit (bytes) | 4096 | Byte limit for each source message before it reaches the model (256–1048576); longer messages are clipped |
+| Timeout (ms) | 60000 | Longest wait for one suggestion generation (1000–600000) |
 
-If the host has no remote assembled, or listing fails, the model row falls back to manual
-**Provider** / **Model** fields. They must be filled in pairs: a half-set route logs a warning
-at startup and errors clearly when used, rather than silently doing nothing.
+The title model and reasoning effort are shared with the built-in title providers and
+configured under **Plugins → Session titles**, not here.
 
 ## How it works
 
-**Input source.** Neither path reads assistant replies: automatic naming
-takes the six most recent human messages (only the first one is ever scheduled when the refresh
-toggle is off), suggestions take the three most recent ones, so both describe the topic in
-progress. Each message is clipped to `maxInputBytes` (default 4096) before it reaches the model,
-because the official shared implementation throws on oversized input.
+Suggestions take the three most recent human messages (never assistant replies), clip
+each to `maxInputBytes`, and call the shared execution module through a bound auxiliary
+model slot. The request is attributed to `dsh-auto-rename` and written to a silent
+session view, so regenerating suggestions does not bloat the session log.
 
-**Length is measured in display width, not characters.** One CJK character costs 2 half-width
-units, everything else — spaces included — costs 1. The budget is `Title width × 2`, so the
-default `12` allows 12 Chinese characters or 24 Latin characters including spaces, roughly
-3–4 words. One knob governs both scripts; there is no separate word count for English, because
-word lengths vary too much for a count to mean anything.
-
-The official shared implementation still requires a `targetWords` value (prompt-only, never
-truncating), so it is derived from the same budget at ~6 units per word — `12` yields `4`. That
-keeps the model's target close to the hard cut instead of writing long and being trimmed.
-
-**Truncation preserves word boundaries.** When a generated title is over budget, the model is
-asked once to shorten it while keeping its meaning; only if that fails or still runs long
-does truncation apply. A cut landing mid-word falls back to the previous space, so fragments
-such as `sessio` are avoided. When there is no space to fall back to — a `provider/model` route,
-a URL — the title is left alone: slightly too wide beats a broken word.
-
-<details>
-<summary><b>Why truncation is performed at all</b></summary>
-
-The official caller passes `Number.MAX_SAFE_INTEGER` as the truncation argument of
-`normalizeSessionTitle` — that is, no truncation whatsoever. The host does enforce a
-`maxTitleBytes` ceiling (80 bytes ≈ 26 CJK characters), but it is far too loose to keep titles
-short. So "not too long" is this plugin's job, and the practical ceiling of the width knob sits
-below the host's byte limit.
-
-</details>
-
-## Project layout
-
-```
-lib/config.js    Pure logic: config merge, source-message picking, title truncation.
-                 Zero imports, testable on its own.
-lib/index.js     Host half — registers the title provider and the HTTP bridge.
-lib/client.js    Client half — header button, rename dialog, in-dialog settings panel.
-cordis.patch.yml Bundle patch: insert this plugin, disable built-in session-title-llm.
-locale/          Display metadata for the plugin manager (title, description).
-test/            Self-checks: logic, host apply, client render, locale audit, patch.
-```
-
-The two halves communicate over four HTTP routes, each accepting loopback origins only
-(`127.0.0.1`, `::1`, `::ffff:127.0.0.1`) and rejecting `sec-fetch-site: cross-site`:
+The two halves communicate over four loopback-only HTTP routes, rejecting
+`sec-fetch-site: cross-site`:
 
 | Route | Purpose |
 |---|---|
 | `POST /dsh-auto-rename/suggest` | Stream N candidate titles as NDJSON |
-| `POST /dsh-auto-rename/config` | Echo the currently effective config plus that model's reasoning capability (including whether reasoning was actually switched off), for debugging; with a `provider`/`model` pair it **only probes** that model and writes nothing |
-| `POST /dsh-auto-rename/settings` | Write config through the host `settings` service, whitelist-filtered |
-| `POST /dsh-auto-rename/refresh-title` | Unpin a manually renamed session through `sessionTitle.refresh` and return the new title and its source |
+| `POST /dsh-auto-rename/config` | Echo the effective settings and the currently active built-in title provider |
+| `POST /dsh-auto-rename/settings` | Write settings through the host `settings` service, whitelist-filtered |
+| `POST /dsh-auto-rename/refresh-title` | Unpin a manually renamed session through `sessionTitle.refresh` |
 
 The write route answers **503** when the host `settings` service is absent, rather than
 reporting success it did not achieve.
+
+## Project layout
+
+```
+lib/config.js    Pure logic: config merge, source-message picking, title parsing.
+                 Zero imports, testable on its own.
+lib/index.js     Host half — HTTP bridge and active provider detection.
+lib/client.js    Client half — header button, rename dialog, settings panel, lock icons.
+cordis.patch.yml Bundle patch: inserts this plugin's row.
+locale/          Display metadata for the plugin manager (title, description).
+test/            Self-checks: logic, host apply, client render, locale audit, patch.
+```
 
 ## Development
 
@@ -180,21 +132,9 @@ reporting success it did not achieve.
 npm run check
 ```
 
-Six gates, all fast and all offline:
-
-1. Syntax check of the host and config modules, plus a parse check of the client bundle.
-2. Pure-logic self-test — config merge, message picking, the width budget and the byte budget.
-3. Host `apply()` smoke against a fake context: metadata, degradation paths, provider shape,
-   route guards, and the exact Config schema field list. The draft route on `/config` is
-   probe-only and never mutates the effective config.
-4. Client `apply()` smoke: renders the header entry and the settings panel for real, and covers
-   all three catalog degradations. The fake context reproduces the host's restricted facade,
-   including the fact that reading `ctx.inject` throws. The four reasoning states, the re-probe
-   after switching model, and "only the host decides whether the switch-off level is `off` or
-   `none`" are pinned down here too.
-5. Locale audit: every dictionary key used in code exists in both zh and en.
-6. Patch check: `cordis.patch.yml` disables the built-in row, inserts this one, and touches
-   nothing else.
+Eight offline gates: syntax/parse checks, pure-logic self-test, host `apply()` smoke,
+client `apply()` smoke (including real rendering of the header entry, dialog, settings
+card/panel and lock icons), locale audit, and patch check.
 
 The smokes need `@deepseek-ai/schemastery`. Locally, junction it from an installed profile:
 
@@ -203,31 +143,23 @@ New-Item -ItemType Junction -Path node_modules\@deepseek-ai\schemastery `
   -Target "$env:USERPROFILE\.dsh\profiles\desktop\node_modules\@deepseek-ai\schemastery"
 ```
 
-`test/stubs/` holds a `dsh-session-title-llm` stand-in that echoes the arguments it receives, so
-the call wiring can be verified outside DSH without reimplementing the official provider.
+`test/stubs/` holds a `dsh-session-title-llm` stand-in matching the 0.4.0 contract, so
+the call wiring can be verified outside DSH.
 
 ## Known limits
 
-- **Slot renames fail silently.** The header button depends on `conversation.session.header.actions`,
-  declared in DSH 0.2.1-rc.2. When a slot is not declared, the `slots.inject` callback never fires
-  and nothing throws — so a host upgrade that renames it makes the button vanish without a
-  trace. The version badge above records the host this was last verified against.
-- **Settings are deliberately not on the host settings page.** Both available slots were tried
-  (`plugins.bundle.config` and `plugins.item`): registration succeeds inside an instrumented
-  stand-in, renders nothing in the real UI, and reports no error. The panel is therefore drawn
-  inside the dialog and reads/writes over the HTTP bridge.
-- **Prompts are the official ones.** Automatic naming and suggestions share a single LLM call
-  path, delegated to the shared implementation in `@deepseek-ai/dsh-session-title-llm`, so
-  prompts, timeouts and normalisation match the built-in provider exactly. Only the length cap
-  is this plugin's addition.
-- **Suggestions are not logged.** They do not write a `session/title-llm-request` event: that
-  event is the one-shot audit record for automatic naming, and suggestions can be regenerated
-  without limit, so logging them would bloat the session log.
-- **The 4096 floor is a measured calibration, not a theory.** It was raised step by step as
-  the same model repeatedly exhausted smaller budgets; a model that reasons even more
-  verbosely needs a retest. Also, "the model declares a switch-off level" only means that level
-  is sent to it — some gateways map it elsewhere and keep thinking anyway, and that case is
-  covered by the retry, not by the judgement here.
+- **Slot renames fail silently.** The header button depends on
+  `conversation.session.header.actions`. When a slot is not declared, `slots.inject`
+  never fires and nothing throws, so a host upgrade that renames it makes the button
+  vanish without a trace. The version badge records the last verified host.
+- **Settings are deliberately not on the host settings page.** The panel is drawn inside
+  the dialog and on the plugin's detail page, reading and writing over the HTTP bridge.
+- **Suggestions are not logged.** They do not write a `session/title-llm-request` event:
+  that event is the one-shot audit record for automatic naming, and suggestions can be
+  regenerated without limit.
+- **Automatic naming is the host's job.** This plugin registers no title provider. Its
+  prompt, model route, reasoning effort and title length are governed by the built-in
+  provider and the auxiliary model slot.
 
 ## License
 
