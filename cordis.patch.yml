@@ -1,10 +1,9 @@
 # dsh-auto-rename bundle patch
 #
-# 作为 bundle 被合入 profile 时，本文件只做一件事：插入插件自己的行。
-# 宿主半边是 lib/index.js（普通 Cordis 插件），浏览器半边由 package.json 的
-# dsh.client 声明加载。
-#
-# 自动命名由宿主内置的标题提供方负责，本插件不注册 provider，也不禁用内置行。
+# 禁用 first-prompt 行并插入本插件行；本插件接管标题提供方的注册入口。
+# Host 入口为 lib/index.js，Client 入口由 package.json 的 dsh.client 声明。
+- id: session-title-llm
+  disabled: true
 - insert:
     - id: dsh-auto-rename
       name: 'dsh-auto-rename'

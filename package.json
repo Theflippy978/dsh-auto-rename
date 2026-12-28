@@ -1,6 +1,6 @@
 {
   "name": "dsh-auto-rename",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "DSH 自动对话重命名：随对话自动刷新标题，并在重命名窗口提供 AI 建议",
   "type": "module",
   "packageManager": "pnpm@11.7.0",
@@ -38,7 +38,7 @@
     "dsh": ">=0.4.0-rc.1 <0.5.0-0"
   },
   "scripts": {
-   "check": "node --check lib/index.js && node --check lib/config.js && node -e \"const s=require('node:fs').readFileSync('lib/client.js','utf8'); new Function('window',s); console.log('parse ok: index.js + config.js + client.js')\" && node test/check.mjs && node test/apply-smoke.mjs && node test/client-smoke.mjs && node test/locale-audit.mjs && node test/patch-check.mjs"
+   "check": "node --check lib/index.js && node --check lib/config.js && node --check lib/guard.js && node -e \"const s=require('node:fs').readFileSync('lib/client.js','utf8'); new Function('window',s); console.log('parse ok: index.js + config.js + guard.js + client.js')\" && node test/check.mjs && node test/guard-smoke.mjs && node test/apply-smoke.mjs && node test/client-smoke.mjs && node test/locale-audit.mjs && node test/patch-check.mjs"
  },
   "devDependencies": {
     "yaml": "2.9.1"

@@ -272,14 +272,24 @@ function makeConfigForms(behaviour = {}) {
     },
     mutate: async () => true
   };
+  const auxiliaryWrites = [];
+  const auxiliaryForm = {
+    getSnapshot: () => ({ value: behaviour.auxiliaryValue ?? { model: "auxiliary" } }),
+    subscribe: () => () => {},
+    set: async (field, value) => { auxiliaryWrites.push({ field, value }); return true; },
+    unset: async (field) => { auxiliaryWrites.push({ field, value: undefined }); return true; }
+  };
   return {
     scope,
+    auxiliaryWrites,
     get: (ns) => {
+      if (ns === "auxiliary-model-session-title") return behaviour.missingAuxiliary ? undefined : auxiliaryForm;
       assert.equal(ns, "dsh-auto-rename", "the form is bound to this plugin's namespace");
       if (behaviour.missingScope) return undefined;
       return scope;
     },
     whileServed(namespaces, register) {
+      if (namespaces[0] === "auxiliary-model-session-title") return register(new Set(namespaces));
       assert.deepEqual(namespaces, ["dsh-auto-rename"], "the card follows this plugin's own namespace");
       if (behaviour.notServed) return () => {};
       return register(new Set(namespaces));
@@ -303,7 +313,7 @@ function makeSessions(behaviour = {}) {
         return () => listeners.delete(listener);
       }
     },
-    /** 模拟官方左栏改名：更新列表标题并通知订阅者。 */
+/** 模拟左栏改名：更新列表标题并通知订阅者。 */
     setTitle: (id, title) => {
       byId[id] = { ...(byId[id] ?? {}), displayTitle: title };
       for (const listener of [...listeners]) listener();
@@ -412,9 +422,11 @@ function renderEntry(entry, extraProps = {}) {
  * exports.inject 只声明硬性服务（slots/locale/sessions）；configForms 与 remote 都走
  * ctx.get 可选查找。
  */
-function makeCtx(slots, sessions, configForms, remoteSession) {
+function makeCtx(slots, sessions, configForms, remoteSession, remoteModels, remote) {
   const services = new Map([["configForms", configForms]]);
   if (remoteSession !== undefined) services.set("remote.session", remoteSession);
+  if (remoteModels !== undefined) services.set("remote:models", remoteModels);
+  if (remote !== undefined) services.set("remote", remote);
   const get = (name) => services.get(name);
   const base = {
     slots,
@@ -704,7 +716,7 @@ assert.deepEqual(exports.inject, ["slots", "locale", "sessions"], "client inject
   assert.equal(typeof summary.tree, "string", "the summary row is plain text");
 }
 
-// ---- 3d. 卡片里的字段：只保留增强层设置 ----
+// ---- 3d. 卡片里的字段：包含自管模型与推理 ----
 {
   const openBody = (card) => {
     const first = renderEntry(card, { view: "settings" }).tree.children;
@@ -713,7 +725,16 @@ assert.deepEqual(exports.inject, ["slots", "locale", "sessions"], "client inject
     return renderEntry(card, { view: "settings" }).tree.children[1];
   };
   const slots = makeSlots();
-  await exports.apply(makeCtx(slots, makeSessions(), makeConfigForms()));
+  const catalog = {
+    groups: [{ id: "acme", name: "ACME", models: [{ id: "m1", name: "Model 1" }] }]
+  };
+  await exports.apply(makeCtx(slots, makeSessions(), makeConfigForms(), undefined, undefined, {
+    models: { catalog: async () => ({ ok: true, value: catalog }) }
+  }));
+  await flush();
+  exports.__test.reasoningStore.set({
+    known: true, efforts: ["low"], requested: "auto", effort: "low", off: false, maxOutputTokens: 4096
+  });
   const card = slots.of(CARD)[0];
   const body = openBody(card);
   const form = body.children.find((child) => child.type === "SettingsForm");
@@ -723,23 +744,40 @@ assert.deepEqual(exports.inject, ["slots", "locale", "sessions"], "client inject
   assert.ok(keys.includes("suggestionCount"), "the card edits the suggestion count");
   assert.ok(keys.includes("maxInputBytes"), "the card edits the input byte limit");
   assert.ok(keys.includes("timeoutMs"), "the card edits the timeout");
-  assert.ok(keys.includes("modelNote"), "the card points at the built-in title model settings");
-  assert.ok(!keys.includes("provider") && !keys.includes("model"), "the card no longer edits the naming route");
-  assert.ok(!keys.includes("reasoningEffort"), "the card no longer edits reasoning effort");
-  assert.ok(!keys.includes("targetCjkCharacters"), "the card no longer edits title width");
-  assert.ok(!keys.includes("autoRenameEnabled"), "the card no longer edits auto-refresh cadence");
+  assert.ok(keys.includes("modelSelect"), "the card renders the naming model picker");
+  assert.ok(keys.includes("reasoningEffort"), "the card renders the reasoning effort row");
+  assert.ok(keys.includes("targetCjkCharacters"), "the card edits title width");
+  assert.ok(keys.includes("autoRenameEnabled"), "the card edits auto-refresh cadence");
 }
 
 // ---- 3e. 弹窗内自绘的设置面板 ----
 {
   const SettingsPanel = exports.__test.SettingsPanel;
   assert.equal(typeof SettingsPanel, "function", "the panel is exported for direct rendering");
+  const forms = makeConfigForms();
+  const catalog = {
+    groups: [{ id: "acme", name: "ACME", models: [
+      { id: "m1", name: "Model 1", reasoning: { efforts: [{ id: "low", name: "Low" }] } }
+    ] }]
+  };
+  await exports.apply(makeCtx(makeSlots(), makeSessions(), forms, undefined, undefined, {
+    models: { catalog: async () => ({ ok: true, value: catalog }) }
+  }));
+  await flush();
+  exports.__test.reasoningStore.set({
+    known: true, efforts: ["low", "high"], requested: "auto", effort: "low", off: false, maxOutputTokens: 4096
+  });
+  await flush();
   const flat = (node) => node.children.flat(Infinity).filter(Boolean);
   const store = (snapshot) => ({ getSnapshot: () => snapshot, subscribe: () => () => {} });
   const base = {
     status: "idle",
     draft: {
       allowUnlock: true,
+      provider: "",
+      model: "",
+      modelSource: "primary",
+      reasoningEffort: "auto",
       suggestionCount: 3,
       maxInputBytes: 4096,
       timeoutMs: 60000
@@ -764,6 +802,7 @@ assert.deepEqual(exports.inject, ["slots", "locale", "sessions"], "client inject
     renderNode({
       type: SettingsPanel,
       props: {
+        sessionId: "3e",
         store: store(draft ? { ...snapshot, draft } : snapshot),
         onEdit: (field, value) => edited.push([field, value]),
         onSave: () => {}
@@ -815,24 +854,56 @@ assert.deepEqual(exports.inject, ["slots", "locale", "sessions"], "client inject
   assert.match(root.props.style.border, /solid/, "the box has a visible border in both themes");
   assert.ok(root.props.style.marginTop, "it is separated from the suggestion strip above it");
 
+  const selects = nodes().filter((n) => n.type === "select");
+  assert.equal(selects.length, 1, "the reasoning effort selector is rendered");
+  assert.equal(exports.__test.modelCatalog.store.getSnapshot().status, "ready", "the model catalog loads from the remote service");
+  const menu = nodes().find((n) => n.type === "Menu");
+  assert.ok(menu, "the model picker opens a menu");
+  assert.equal(menu.props.selectedId, "follow", "the naming model defaults to following the main model");
+  const itemIds = menu.props.items.map((item) => item.id);
+  assert.ok(itemIds.includes("follow"), "the menu offers following the main model");
+  assert.ok(itemIds.includes("auxiliary"), "the menu offers following the auxiliary model");
+  assert.ok(itemIds.includes(JSON.stringify(["acme", "m1"])), "the full model catalog is offered");
+  menu.props.onSelect(JSON.stringify(["acme", "m1"]));
+  assert.deepEqual(edited.slice(-3), [["provider", "acme"], ["model", "m1"], ["modelSource", "custom"]]);
+  menu.props.onSelect("follow");
+  assert.deepEqual(edited.slice(-3), [["provider", ""], ["model", ""], ["modelSource", "primary"]]);
+  menu.props.onSelect("auxiliary");
+  assert.deepEqual(edited.slice(-3), [["provider", ""], ["model", ""], ["modelSource", "auxiliary"]]);
+  assert.equal(menu.props.anchor.type, "button", "the menu is anchored to the picker trigger");
+  assert.equal(menu.props.anchor.props["aria-label"], "settings.pickModel", "the picker trigger is labelled");
+  assert.equal(selects[0].props.value, "auto", "reasoning effort defaults to auto");
+  assert.ok(flattenChildren(selects[0]).some((n) => n.type === "option" && String(n.children?.[0]) === "low"), "declared efforts are offered");
+  selects[0].props.onChange({ target: { value: "low" } });
+  assert.deepEqual(edited.at(-1), ["reasoningEffort", "low"]);
+
   const numbers = nodes().filter((n) => n.type === "input" && n.props.style?.textAlign === "center");
-  assert.equal(numbers.length, 3, "the three numeric fields share one compact control");
+  assert.equal(numbers.length, 6, "numeric fields share one compact control");
   assert.deepEqual(
     numbers.map((n) => n.props.style.width),
-    ["76px", "76px", "76px"],
+    ["76px", "76px", "76px", "76px", "76px", "76px"],
     "every numeric control is the same width, so the right column lines up"
   );
   for (const control of numbers) {
     assert.equal(control.props.inputMode, "numeric", "numeric fields ask for the numeric keypad");
   }
   assert.ok(
-    nodes().some((n) => n.children?.[0] === "settings.modelNote"),
-    "the panel points at the built-in title model settings"
+    inputs.some((n) => n.props["aria-label"] === "settings.provider" && n.props.value === ""),
+    "the picker always shows the provider box"
   );
-  assert.equal(
-    inputs.some((n) => ["settings.provider", "settings.modelName"].includes(n.props["aria-label"])),
-    false,
-    "the panel no longer edits the naming route"
+  assert.ok(
+    inputs.some((n) => n.props["aria-label"] === "settings.modelName" && n.props.value === ""),
+    "the picker always shows the model box"
+  );
+  const customNodes = nodes(base, { ...base.draft, provider: "acme", model: "m1", modelSource: "custom" });
+  const customInputs = customNodes.filter((n) => n.type === "input");
+  assert.ok(
+    customInputs.some((n) => n.props["aria-label"] === "settings.provider" && n.props.value === "acme"),
+    "a custom route shows the provider"
+  );
+  assert.ok(
+    customInputs.some((n) => n.props["aria-label"] === "settings.modelName" && n.props.value === "m1"),
+    "a custom route shows the model"
   );
 
   // 数字行的 hint 必须带上 schema 范围
@@ -867,38 +938,80 @@ assert.deepEqual(exports.inject, ["slots", "locale", "sessions"], "client inject
     await saveSettings();
     const saved = http.calls.filter((c) => c.url.endsWith("/settings"));
     assert.equal(saved.length, 1, "saving writes the draft once");
-    assert.deepEqual(saved[0].body, { allowUnlock: false, suggestionCount: 5, maxInputBytes: 2048, timeoutMs: 30000 });
+    assert.deepEqual(saved[0].body, {
+      autoRenameEnabled: true,
+      allowUnlock: false,
+      provider: "",
+      model: "",
+      modelSource: "primary",
+      reasoningEffort: "auto",
+      suggestionCount: 5,
+      maxInputBytes: 2048,
+      timeoutMs: 30000
+    });
     assert.equal(http.calls.filter((c) => c.url.endsWith("/config")).length, 1, "editing a field does not re-probe");
+    assert.equal(exports.__test.configCache.getSnapshot().allowUnlock, false, "saving updates the config cache for live hints");
   } finally {
     http.restore();
   }
 }
 
-// ---- 3g. 当前命名策略提示：只认内置标题提供方，文案只用官方名称 ----
+// ---- 3f2. 模型选择：一次写入来源并探测 ----
+{
+  const slots = makeSlots();
+  await exports.apply(makeCtx(slots, makeSessions(), makeConfigForms()));
+  renderButton(slots.of(HEADER)[0].component, { sessionId: "s-model" });
+  const HeaderAction = exports.__test.HeaderAction;
+  const editModel = HeaderAction.__testEditModel;
+  const saveSettings = HeaderAction.__testSaveSettings;
+  const http = captureFetch([], { configValue: {} });
+  try {
+    await editModel("acme", "m1", "custom");
+    const probes = http.calls.filter((call) => call.url.endsWith("/config"));
+    assert.equal(probes.length, 1, "choosing a model probes the new model once");
+    assert.deepEqual(probes[0].body, {
+      provider: "acme",
+      model: "m1",
+      modelSource: "custom",
+      reasoningEffort: "auto"
+    });
+    await saveSettings();
+    const saved = http.calls.filter((call) => call.url.endsWith("/settings"));
+    assert.equal(saved.length, 1, "saving writes the chosen model once");
+    assert.deepEqual(saved[0].body, {
+      provider: "acme",
+      model: "m1",
+      modelSource: "custom",
+      reasoningEffort: "auto"
+    });
+  } finally {
+    http.restore();
+  }
+}
+
+// ---- 3g. 当前命名策略提示：按本插件的自动刷新开关 ----
 {
   const { titlePolicyHint, dictionaries } = exports.__test;
   const slots = makeSlots();
   await exports.apply(makeCtx(slots, makeSessions(), makeConfigForms()));
-  assert.equal(titlePolicyHint("session-title-first-prompt-llm"), "policy.firstPrompt");
-  assert.equal(titlePolicyHint("session-title-all-prompts-llm"), "policy.allPrompts");
-  assert.equal(titlePolicyHint("acme"), null, "other providers get no policy hint");
-  assert.equal(titlePolicyHint(undefined), null, "no provider means no hint");
+  assert.equal(titlePolicyHint(false), "policy.firstPrompt");
+  assert.equal(titlePolicyHint(true), "policy.allPrompts");
+  assert.equal(titlePolicyHint(undefined), null, "no setting means no hint");
 
   const zh = dictionaries.zh;
-  assert.ok(zh["policy.firstPrompt"].includes("会话标题"));
-  assert.ok(zh["policy.firstPrompt"].includes("随对话更新的标题"));
-  assert.ok(zh["policy.allPrompts"].includes("随对话更新的标题"));
+  assert.ok(zh["policy.firstPrompt"].includes("随对话更新标题"));
+  assert.ok(zh["policy.allPrompts"].includes("随对话更新标题"));
   for (const key of ["policy.firstPrompt", "policy.allPrompts"]) {
     assert.ok(!/session-title|first-prompt|all-prompts|\.llm/i.test(zh[key]), `${key} must not expose internal provider ids`);
     assert.ok(!/session-title|first-prompt|all-prompts|\.llm/i.test(dictionaries.en[key]), `en ${key} must not expose internal provider ids`);
   }
 
-  // 弹窗渲染出提示行：由 /config 的当前注册提供方驱动，而非会话历史里的旧标题事件
+  // 弹窗渲染出提示行：由 /config 的自动刷新开关驱动
   const policySlots = makeSlots();
   await exports.apply(makeCtx(policySlots, makeSessions(), makeConfigForms()));
   const component = policySlots.of(HEADER)[0].component;
-  const hintOf = async (titleProvider) => {
-    const http = captureFetch([], { configValue: { titleProvider } });
+  const hintOf = async (autoRenameEnabled) => {
+    const http = captureFetch([], { configValue: { autoRenameEnabled } });
     try {
       await renderButton(component, { sessionId: "s1" }).props.onClick();
       await flush();
@@ -909,9 +1022,9 @@ assert.deepEqual(exports.inject, ["slots", "locale", "sessions"], "client inject
     return flattenChildren(modal).find((node) => node?.type === "p" && /^policy\./.test(String(node.children?.[0])))?.children?.[0];
   };
 
-  assert.equal(await hintOf("session-title-first-prompt-llm"), "policy.firstPrompt", "the dialog shows the first-prompt policy hint");
-  assert.equal(await hintOf("session-title-all-prompts-llm"), "policy.allPrompts", "the dialog shows the all-prompts policy hint");
-  assert.equal(await hintOf(undefined), undefined, "no policy hint without a known provider");
+  assert.equal(await hintOf(false), "policy.firstPrompt", "the dialog shows the first-prompt policy hint");
+  assert.equal(await hintOf(true), "policy.allPrompts", "the dialog shows the all-prompts policy hint");
+  assert.equal(await hintOf(undefined), undefined, "no policy hint without a configured cadence");
 }
 
 // ---- 4. 会话不在列表里 → 标题降级为空，入口照常渲染 ----
@@ -1053,7 +1166,7 @@ assert.deepEqual(exports.inject, ["slots", "locale", "sessions"], "client inject
   }
 }
 
-// ---- 11. 官方左栏改名：列表标题变化触发来源重读，锁图标出现 ----
+// ---- 11. 左栏改名：列表标题变化触发来源重读，锁图标出现 ----
 {
   let renamed = false;
   const remote = {
@@ -1080,7 +1193,7 @@ assert.deepEqual(exports.inject, ["slots", "locale", "sessions"], "client inject
     await flush();
     assert.equal(lockStore.getSnapshot().locked, false, "precondition: not locked yet");
     renamed = true;
-    sessions.setTitle("s1", "官方左栏新标题");
+  sessions.setTitle("s1", "左栏新标题");
     await flush();
     assert.equal(lockStore.getSnapshot().locked, true, "a sidebar rename marks the session as locked");
     const tree = renderComponent(component, { sessionId: "s1" });

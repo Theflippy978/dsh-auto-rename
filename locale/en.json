@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "AI Conversation Naming",
-    "description": "Streams AI title suggestions into the rename dialog and supports unlocking manual renames; automatic naming is handled by the built-in title providers.",
-    "detail": "docs/DETAIL.md"
+    "description": "Takes over automatic session naming with length, retry and shortening guards; streams AI title suggestions into the rename dialog and unlocks manual renames.",
+    "detail": "README.md"
   }
 }

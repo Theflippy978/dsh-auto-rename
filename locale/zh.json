@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "AI 对话命名",
-    "description": "在重命名窗口中提供逐条流式到达的 AI 标题建议，并支持解除手动命名锁定；自动命名由宿主内置的标题提供方负责。",
-    "detail": "docs/DETAIL.zh.md"
+    "description": "接管会话自动命名并提供字数、重试与超长缩短防护；在重命名窗口中提供逐条流式到达的 AI 标题建议与手动改名解锁。",
+    "detail": "README.zh.md"
   }
 }
